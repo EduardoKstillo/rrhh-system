@@ -1,0 +1,402 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  
+}
+
+// ==========================================================
+// EMPRESA (Multi-tenant root)
+// ==========================================================
+model Empresa {
+  id          Int        @id @default(autoincrement())
+  nombre      String
+  ruc         String?    @unique
+  direccion   String?
+  telefono    String?
+  email       String?
+  logo        String?
+  activo      Boolean    @default(true)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  usuariosEmpresas UsuarioEmpresa[]  // NUEVO: Relación muchos-a-muchos
+  empleados   Empleado[]
+  areas       Area[]
+  puestos     Puesto[]
+  permisos    Permiso[]
+  roles       Rol[]
+  contratos   Contrato[]
+
+  @@index([activo])
+}
+
+/* ==========================================================
+   NUEVO: Tabla intermedia Usuario-Empresa
+   Permite que un usuario tenga acceso a múltiples empresas
+   con diferentes roles en cada una
+   ========================================================== */
+model UsuarioEmpresa {
+  id         Int      @id @default(autoincrement())
+  usuarioId  Int
+  empresaId  Int
+  activo     Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  usuario    Usuario  @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+  empresa    Empresa  @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  
+  // Roles específicos de este usuario en esta empresa
+  roles      UsuarioRol[]
+
+  @@unique([usuarioId, empresaId])
+  @@index([usuarioId])
+  @@index([empresaId])
+  @@index([activo])
+}
+
+/* ==========================================================
+   USUARIOS (acceso al sistema)
+   MODIFICACIÓN: Ya no tiene empresaId directo
+   Ahora se relaciona con empresas a través de UsuarioEmpresa
+   
+   SUPERADMIN: Usuario sin ninguna relación UsuarioEmpresa
+   ========================================================== */
+model Usuario {
+  id            Int          @id @default(autoincrement())
+  nombre        String
+  apellido      String
+  email         String       @unique  // CAMBIADO: Email único global
+  passwordHash  String
+  estado        Boolean      @default(true)
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  deletedAt     DateTime?
+
+  // NUEVO: Relación muchos-a-muchos con empresas
+  empresas      UsuarioEmpresa[]
+  
+  // Roles globales (solo para SuperAdmin)
+  rolesGlobales UsuarioRolGlobal[]
+  
+  permisosExtra UsuarioPermisoExtra[]
+  empleado      Empleado?
+  logs          LogAcceso[]
+
+  @@index([email])
+  @@index([estado])
+}
+
+/* ==========================================================
+   NUEVO: Roles globales (solo para SuperAdmin)
+   Los roles por empresa están en UsuarioRol vinculados a UsuarioEmpresa
+   ========================================================== */
+model UsuarioRolGlobal {
+  id        Int      @id @default(autoincrement())
+  usuarioId Int
+  rolId     Int
+  createdAt DateTime @default(now())
+
+  usuario   Usuario  @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+  rol       Rol      @relation(fields: [rolId], references: [id], onDelete: Cascade)
+
+  @@unique([usuarioId, rolId])
+  @@index([usuarioId])
+  @@index([rolId])
+}
+
+enum EstadoEmpleado {
+  ACTIVO
+  CESADO
+  SUSPENDIDO
+  LICENCIA
+  VACACIONES
+}
+
+enum Genero {
+  MASCULINO
+  FEMENINO
+  OTRO
+}
+
+enum EstadoCivil {
+  SOLTERO
+  CASADO
+  DIVORCIADO
+  VIUDO
+  CONVIVIENTE
+}
+
+/* ==========================================================
+   EMPLEADOS
+   MODIFICACIÓN: Ahora un empleado puede estar en múltiples empresas
+   o se mantiene como está (un empleado pertenece a UNA empresa)
+   
+   Decisión de diseño:
+   - Si quieres que los DATOS de empleado (DNI, dirección, etc.) 
+     sean compartidos entre empresas → Separar Persona de Empleado
+   - Si cada empresa tiene su propio registro de empleado →
+     Mantener como está (recomendado por simplicidad)
+   ========================================================== */
+model Empleado {
+  id                        Int             @id @default(autoincrement())
+  usuarioId                 Int?            @unique
+  empresaId                 Int
+  nombres                   String
+  apellidos                 String
+  dni                       String?
+  email                     String?
+  telefono                  String?
+  genero                    Genero?
+  estadoCivil               EstadoCivil?
+  fechaNacimiento           DateTime?
+  direccion                 String?
+  nombreContactoEmergencia  String?
+  telefonoContactoEmergencia String?
+  fechaIngreso              DateTime
+  fechaSalida               DateTime?
+  estado                    Boolean         @default(true)
+  estadoDetallado           EstadoEmpleado  @default(ACTIVO)
+
+  areaId                    Int?
+  puestoId                  Int?
+
+  empresa                   Empresa         @relation(fields: [empresaId], references: [id])
+  usuario                   Usuario?        @relation(fields: [usuarioId], references: [id], onDelete: SetNull)
+  area                      Area?           @relation(fields: [areaId], references: [id], onDelete: SetNull)
+  puesto                    Puesto?         @relation(fields: [puestoId], references: [id], onDelete: SetNull)
+
+  contratos                 Contrato[]
+  documentos                Documento[]
+
+  createdAt                 DateTime        @default(now())
+  updatedAt                 DateTime        @updatedAt
+  deletedAt                 DateTime?
+
+  @@unique([empresaId, dni])
+  @@index([empresaId])
+  @@index([areaId])
+  @@index([puestoId])
+  @@index([dni])
+  @@index([estado])
+  @@index([estadoDetallado])
+}
+
+model Area {
+  id          Int        @id @default(autoincrement())
+  empresaId   Int
+  nombre      String
+  descripcion String?
+  codigo      String?
+  activo      Boolean    @default(true)
+
+  empresa     Empresa    @relation(fields: [empresaId], references: [id])
+  empleados   Empleado[]
+  puestos     Puesto[]
+
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  @@unique([empresaId, nombre])
+  @@index([empresaId])
+  @@index([activo])
+}
+
+model Puesto {
+  id          Int        @id @default(autoincrement())
+  empresaId   Int
+  areaId      Int?
+  nombre      String
+  descripcion String?
+  codigo      String?
+  activo      Boolean    @default(true)
+
+  empresa     Empresa    @relation(fields: [empresaId], references: [id])
+  area        Area?      @relation(fields: [areaId], references: [id], onDelete: SetNull)
+  empleados   Empleado[]
+
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  @@unique([empresaId, nombre])
+  @@index([empresaId])
+  @@index([areaId])
+  @@index([activo])
+}
+
+enum TipoContrato {
+  PLANILLA
+  HONORARIOS
+  LOCACION_SERVICIOS
+  CAS
+  PRACTICAS
+  TERCERIZADO
+}
+
+model Contrato {
+  id            Int           @id @default(autoincrement())
+  empleadoId    Int
+  empresaId     Int
+  tipo          TipoContrato
+  fechaInicio   DateTime
+  fechaFin      DateTime?
+  sueldo        Float?
+  moneda        String?       @default("PEN")
+  archivoUrl    String?
+  observaciones String?
+  activo        Boolean       @default(true)
+
+  empleado      Empleado      @relation(fields: [empleadoId], references: [id])
+  empresa       Empresa       @relation(fields: [empresaId], references: [id])
+
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@index([empleadoId])
+  @@index([empresaId])
+  @@index([fechaInicio, fechaFin])
+  @@index([activo])
+}
+
+enum TipoDocumento {
+  CONTRATO
+  CERTIFICADO
+  CARTA
+  MEMORANDUM
+  DNI
+  CURRICULUM
+  OTROS
+}
+
+model Documento {
+  id          Int           @id @default(autoincrement())
+  empleadoId  Int
+  tipo        TipoDocumento
+  nombre      String
+  descripcion String?
+  url         String
+  tamaño      Int?
+  mimeType    String?
+
+  empleado    Empleado      @relation(fields: [empleadoId], references: [id])
+
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@index([empleadoId])
+  @@index([tipo])
+}
+
+model LogAcceso {
+  id         Int       @id @default(autoincrement())
+  usuarioId  Int
+  empresaId  Int?      // NUEVO: Para saber en qué empresa actuó
+  accion     String
+  recurso    String?
+  recursoId  Int?
+  ip         String?
+  userAgent  String?
+  metodo     String?
+  resultado  String?
+  detalles   String?
+  creadoEn   DateTime   @default(now())
+
+  usuario    Usuario    @relation(fields: [usuarioId], references: [id])
+
+  @@index([usuarioId])
+  @@index([empresaId])
+  @@index([creadoEn])
+  @@index([recurso, recursoId])
+  @@index([accion])
+}
+
+model Permiso {
+  id          Int         @id @default(autoincrement())
+  codigo      String
+  descripcion String?
+  modulo      String?
+  empresaId   Int?
+
+  empresa     Empresa?    @relation(fields: [empresaId], references: [id])
+  roles       RolPermiso[]
+  extras      UsuarioPermisoExtra[]
+
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  @@unique([empresaId, codigo])
+  @@index([empresaId])
+  @@index([modulo])
+}
+
+model Rol {
+  id          Int           @id @default(autoincrement())
+  nombre      String
+  descripcion String?
+  sistema     Boolean       @default(false)
+  empresaId   Int?
+  activo      Boolean       @default(true)
+
+  empresa         Empresa?            @relation(fields: [empresaId], references: [id])
+  permisos        RolPermiso[]
+  usuarios        UsuarioRol[]        // Usuarios en empresas específicas
+  usuariosGlobales UsuarioRolGlobal[] // Usuarios globales (SuperAdmin)
+
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@unique([empresaId, nombre])
+  @@index([empresaId])
+  @@index([sistema])
+  @@index([activo])
+}
+
+model RolPermiso {
+  id        Int     @id @default(autoincrement())
+  rolId     Int
+  permisoId Int
+
+  rol       Rol     @relation(fields: [rolId], references: [id], onDelete: Cascade)
+  permiso   Permiso @relation(fields: [permisoId], references: [id], onDelete: Restrict)
+
+  @@unique([rolId, permisoId])
+  @@index([rolId])
+  @@index([permisoId])
+}
+
+/* ==========================================================
+   MODIFICADO: UsuarioRol ahora está vinculado a UsuarioEmpresa
+   Esto permite que un usuario tenga diferentes roles en diferentes empresas
+   ========================================================== */
+model UsuarioRol {
+  id              Int             @id @default(autoincrement())
+  usuarioEmpresaId Int
+  rolId           Int
+
+  usuarioEmpresa  UsuarioEmpresa  @relation(fields: [usuarioEmpresaId], references: [id], onDelete: Cascade)
+  rol             Rol             @relation(fields: [rolId], references: [id], onDelete: Cascade)
+
+  createdAt       DateTime        @default(now())
+
+  @@unique([usuarioEmpresaId, rolId])
+  @@index([usuarioEmpresaId])
+  @@index([rolId])
+}
+
+model UsuarioPermisoExtra {
+  id        Int      @id @default(autoincrement())
+  usuarioId Int
+  permisoId Int
+
+  usuario   Usuario  @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+  permiso   Permiso  @relation(fields: [permisoId], references: [id], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+
+  @@unique([usuarioId, permisoId])
+  @@index([usuarioId])
+  @@index([permisoId])
+}
